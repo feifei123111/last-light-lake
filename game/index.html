@@ -83,10 +83,10 @@
   .btn:hover{border-color:var(--accent); color:#fff}
   /* ---------- centre prompt ---------- */
   #prompt{
-    position:absolute; left:50%; bottom:74px; transform:translateX(-50%);
+    position:absolute; left:50%; bottom:132px; transform:translateX(-50%);
     background:var(--panel); border:1px solid var(--panel-edge); border-radius:999px;
     padding:8px 22px; font-size:16.5px; letter-spacing:.02em; pointer-events:none;
-    white-space:nowrap; transition:opacity .2s ease;
+    white-space:nowrap; transition:opacity .2s ease; opacity:0;
   }
   #prompt b{color:var(--accent)}
   #prompt.alert{border-color:var(--danger); color:#fff; animation:pulse .32s ease-in-out infinite alternate}
@@ -393,6 +393,7 @@ const G = {
   bobber:null, fish:[], particles:[], ripples:[], floaters:[],
   hooked:null, fight:null, message:'', messageUntil:0, shake:0,
   castCount:0, perfectHooks:0, lostCount:0,
+  ring:{x:760, dir:1}, sweetSpot:false, musicAt:0, guideBonusPaid:false,
 };
 const SHOT = new URLSearchParams(location.search).get('shot');
 
@@ -401,7 +402,7 @@ const stars = Array.from({length:170},()=>({x:rnd()*W, y:rnd()*330, r:rr(.5,1.7)
 const reeds = [];
 for (let i=0;i<46;i++) reeds.push({x:rr(0,250), h:rr(46,118), lean:rr(-.16,.16), ph:rr(0,TAU)});
 for (let i=0;i<30;i++) reeds.push({x:rr(1060,1280), h:rr(40,100), lean:rr(-.16,.16), ph:rr(0,TAU)});
-const fireflies = Array.from({length:26},()=>({x:rr(40,1240), y:rr(300,470), ph:rr(0,TAU), sp:rr(.14,.4)}));
+const fireflies = Array.from({length:26},()=>({x:rr(40,1240), y:rr(392,462), ph:rr(0,TAU), sp:rr(.14,.4)}));
 const birds = Array.from({length:5},(_,i)=>({x:rr(0,W), y:rr(70,190), sp:rr(9,17), ph:rr(0,TAU), s:rr(.7,1.15)}));
 
 function say(msg, seconds=2.6){ G.message = msg; G.messageUntil = G.t + seconds; }
@@ -430,7 +431,7 @@ function spawnFish(forceSpecies=null, nearX=null){
     y: WATER_Y + 26 + depthFrac*(H-WATER_Y-70),
     dir: rnd()<.5?-1:1, speed: sp.speed*rr(.8,1.25),
     ph: rr(0,TAU), state:'wander', turnAt: G.t + rr(2,7),
-    interest:0, nibbles:0, scale: .55 + (lenCm/95)*1.15,
+    interest:0, nibbles:0, scale: .34 + (lenCm/95)*.78,
   };
 }
 function stockLake(){
@@ -475,7 +476,7 @@ function beginCharge(){
 function releaseCast(){
   if (G.phase!=='charging') return;
   const tip = rodTip();
-  const speed = 330 + G.power*640;
+  const speed = 300 + G.power*560;
   G.bobber = { x:tip.x, y:tip.y,
     vx:Math.cos(G.aimAngle)*speed, vy:Math.sin(G.aimAngle)*speed,
     state:'flying', depth:0, sinkT:0, biteAt:0, nibbleAt:0 };
@@ -485,6 +486,14 @@ function releaseCast(){
 function bobberLands(){
   const b = G.bobber;
   b.state='floating'; b.y = WATER_Y+2;
+  /* landing in the drifting golden ring = the sweet spot: fish notice
+     faster, and whatever comes is likelier to be worth photographing */
+  G.sweetSpot = Math.abs(b.x - G.ring.x) < 52;
+  if (G.sweetSpot){
+    floater(b.x, WATER_Y-56, 'SWEET SPOT!', '#ffd94e', 30);
+    sparkleAt(b.x, WATER_Y-14, 22, 45);
+    G.comboTimer = Math.max(G.comboTimer, 20);
+  }
   b.depth = clamp(.25 + G.power*.75, 0, 1);      // a long cast fishes deep
   splashAt(b.x, WATER_Y, 26, .8+G.power*.7);
   AudioBox.plop(G.power>.7);
@@ -494,9 +503,9 @@ function bobberLands(){
   for (const f of G.fish){
     if (f.state==='hooked') continue;
     const near = Math.abs(f.x-b.x) < 430;
-    if (near && rnd() < .75*BAITS[G.bait].attract){ f.state='approach'; attracted++; }
+    if (near && rnd() < .75*BAITS[G.bait].attract*(G.sweetSpot?1.5:1)){ f.state='approach'; attracted++; }
   }
-  if (attracted===0){ /* the lake provides: one curious fish turns up */
+  if (attracted===0 || G.sweetSpot){ /* the lake provides: one curious fish turns up */
     const f = spawnFish(pickSpecies(distFrac, b.depth), clamp(b.x+rr(-260,260),320,1240));
     f.state='approach'; G.fish.push(f);
   }
@@ -551,7 +560,15 @@ function updateFight(dt){
   const F = G.fight, f = F.fish, sp = f.sp;
   const reeling = G.mouse.down || G.keys[' '];
 
-  if (G.t >= F.surgeAt && F.surging<=0){ F.surging = rr(.7,1.3); F.surgeAt = G.t + rr(2.0,3.6)/sp.strength; }
+  if (G.t >= F.surgeAt && F.surging<=0){
+    F.surging = rr(.7,1.3); F.surgeAt = G.t + rr(2.0,3.6)/sp.strength;
+    /* a strong fish near the surface sometimes throws itself clear */
+    if (sp.strength>.85 && F.stamina/F.maxStamina<.75 && rnd()<.55 && !F.leap){
+      F.leap={age:0, dur:.85, x0:f.x};
+      splashAt(f.x, WATER_Y, 26, 1.5); AudioBox.splash();
+      floater(f.x, WATER_Y-96, 'It leaps!', '#ffe9bd', 24);
+    }
+  }
   const surging = F.surging > 0;
   if (surging) F.surging -= dt;
 
@@ -582,6 +599,15 @@ function updateFight(dt){
   f.x += (tx - f.x) * Math.min(1, dt*3.2);
   const targetY = WATER_Y + 34 + (F.stamina/F.maxStamina)*120;
   f.y += (targetY + Math.sin(G.t*7+f.ph)*10 - f.y) * Math.min(1, dt*2.4);
+  if (F.leap){ /* parabolic arc out of the water, nose over tail */
+    F.leap.age += dt;
+    const lt = F.leap.age / F.leap.dur;
+    if (lt>=1){ splashAt(f.x, WATER_Y, 30, 1.6); AudioBox.splash(); F.leap=null; f.leapTilt=0; }
+    else {
+      f.y = WATER_Y - Math.sin(lt*Math.PI) * 118;
+      f.leapTilt = (lt-.5) * 1.7;
+    }
+  }
   f.dir = -1;
   if (rnd() < dt*6) splashAt(f.x + rr(-24,24), WATER_Y, 5, .7);
   G.shake = Math.max(G.shake, F.tension > .85 ? 2.4 : 0);
@@ -609,6 +635,10 @@ function landFish(){
 
   const isNew = !G.seen[sp.id];
   G.seen[sp.id] = (G.seen[sp.id]||0) + 1;
+  if (isNew && Object.keys(G.seen).length===SPECIES.length && !G.guideBonusPaid){
+    G.guideBonusPaid=true; G.score+=2000;
+    floater(W/2, 190, 'FIELD GUIDE COMPLETE  +2,000', '#ffd94e', 36);
+  }
   G.creel.push({sp, lenCm:f.lenCm, weightKg, pts});
   G.score += pts;
   G.combo = Math.min(5, G.combo+1); G.comboTimer = 26;
@@ -690,6 +720,17 @@ function update(dt){
   for (const fl of G.floaters){ fl.age+=dt; fl.y -= 34*dt; }
   G.floaters = G.floaters.filter(fl=>fl.age<fl.life);
   for (const bd of birds){ bd.x += bd.sp*dt; if (bd.x>W+60){ bd.x=-60; bd.y=rr(60,190);} }
+  /* the sweet-spot ring drifts slowly across the lake */
+  G.ring.x += G.ring.dir * 17 * dt;
+  if (G.ring.x > 1170) G.ring.dir = -1;
+  if (G.ring.x < 430)  G.ring.dir = 1;
+  /* sparse pentatonic plucks — a music box over the water */
+  if (AudioBox.ctx && !AudioBox.muted && G.t >= G.musicAt &&
+      ['aim','waiting','charging'].includes(G.phase)){
+    const scale=[392,440,523,587,659,784];
+    AudioBox.tone(scale[ri(0,scale.length-1)], 1.6, {type:'triangle', vol:.045});
+    G.musicAt = G.t + rr(1.8, 3.6);
+  }
   updatePrompt();
 }
 
@@ -754,7 +795,7 @@ function drawSky(){
     ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,TAU); ctx.fill();
   }
   /* the sun sinks; the moon takes its shift */
-  const sunX=880, sunY=lerp(318, WATER_Y+26, d);
+  const sunX=705, sunY=lerp(252, WATER_Y+30, Math.pow(d,.8));
   const glow=ctx.createRadialGradient(sunX,sunY,8,sunX,sunY,240);
   glow.addColorStop(0,`rgba(255,190,110,${.75*(1-d*.8)})`);
   glow.addColorStop(1,'rgba(255,140,80,0)');
@@ -769,12 +810,14 @@ function drawSky(){
     ctx.beginPath(); ctx.arc(mx-11,my-6,23,0,TAU); ctx.fill();
   }
   /* slow cloud bands catching the last light */
-  ctx.fillStyle=`rgba(255,170,140,${.20*(1-d*.7)})`;
-  for (let i=0;i<5;i++){
-    const cx=((i*337 + G.t*4.5) % (W+420))-210, cy=66+i*52;
-    for (const [ox,oy,rx] of [[0,0,150],[90,8,110],[-95,10,100]]){
-      ctx.beginPath(); ctx.ellipse(cx+ox,cy+oy,rx,15,0,0,TAU); ctx.fill();
-    }
+  for (let i=0;i<6;i++){
+    const cx=((i*337 + G.t*4.5) % (W+520))-260, cy=52+i*46;
+    const cg=ctx.createRadialGradient(cx,cy,6,cx,cy,190);
+    cg.addColorStop(0,`rgba(255,176,148,${.16*(1-d*.65)})`);
+    cg.addColorStop(1,'rgba(255,176,148,0)');
+    ctx.fillStyle=cg;
+    ctx.save(); ctx.translate(cx,cy); ctx.scale(1,.16); ctx.translate(-cx,-cy);
+    ctx.beginPath(); ctx.arc(cx,cy,190,0,TAU); ctx.fill(); ctx.restore();
   }
   /* birds heading home */
   ctx.strokeStyle='rgba(30,18,52,.8)'; ctx.lineWidth=2.4; ctx.lineCap='round';
@@ -822,7 +865,7 @@ function drawWater(){
   ctx.fillStyle=g; ctx.fillRect(0,WATER_Y,W,H-WATER_Y);
 
   /* sun glitter path */
-  const sunX=880;
+  const sunX=705;
   for (let i=0;i<70;i++){
     const yy=WATER_Y+6+((i*53)%(H-WATER_Y-24));
     const spread=26+(yy-WATER_Y)*.55;
@@ -942,9 +985,9 @@ function paintFish(c, sp, x, y, scale, dir, swim, alpha=1){
       c.quadraticCurveTo(L*1.34,Hh*.5*s,L*1.52,Hh*.24*s+Math.sin(swim+s)*3*scale); c.stroke(); }
   }
   /* eye + mouth */
-  c.fillStyle='#fff'; c.beginPath(); c.arc(L*.74,-Hh*.24,Hh*.17,0,TAU); c.fill();
-  c.fillStyle='#14101f'; c.beginPath(); c.arc(L*.77,-Hh*.24,Hh*.095,0,TAU); c.fill();
-  c.fillStyle='#fff'; c.beginPath(); c.arc(L*.80,-Hh*.30,Hh*.035,0,TAU); c.fill();
+  c.fillStyle='#fff'; c.beginPath(); c.arc(L*.74,-Hh*.24,Hh*.125,0,TAU); c.fill();
+  c.fillStyle='#14101f'; c.beginPath(); c.arc(L*.765,-Hh*.24,Hh*.07,0,TAU); c.fill();
+  c.fillStyle='#fff'; c.beginPath(); c.arc(L*.79,-Hh*.285,Hh*.028,0,TAU); c.fill();
   c.strokeStyle='rgba(0,0,0,.45)'; c.lineWidth=1.8*scale;
   c.beginPath(); c.arc(L*.99,Hh*.10,Hh*.16,.5,2.4); c.stroke();
   c.restore();
@@ -958,13 +1001,16 @@ function drawFishPortrait(c, sp, x, y, scale, swim){
 }
 function drawLakeFish(){
   for (const f of G.fish){
-    const depthDim = clamp(1-(f.y-WATER_Y)/(H-WATER_Y)*.45,.5,1);
+    const depthDim = clamp(.92-(f.y-WATER_Y)/(H-WATER_Y)*.5,.42,.92);
     /* soft shadow blob on the bed */
     ctx.fillStyle='rgba(4,8,28,.30)';
     ctx.beginPath(); ctx.ellipse(f.x,H-16,44*f.scale,7*f.scale,0,0,TAU); ctx.fill();
     const excited = f.state==='approach' || f.state==='hooked' || f.state==='biting';
-    paintFish(ctx, f.sp, f.x, f.y + Math.sin(G.t*2+f.ph)*3, f.scale, f.dir,
-              G.t*(excited?11:6.5)+f.ph, depthDim);
+    const leaping = f.leapTilt && Math.abs(f.leapTilt)>.02;
+    if (leaping){ ctx.save(); ctx.translate(f.x,f.y); ctx.rotate(-f.leapTilt);
+      paintFish(ctx, f.sp, 0, 0, f.scale, f.dir, G.t*13+f.ph, 1); ctx.restore(); }
+    else paintFish(ctx, f.sp, f.x, f.y + Math.sin(G.t*2+f.ph)*3, f.scale, f.dir,
+              G.t*(excited?11:6.5)+f.ph, f.y<WATER_Y ? 1 : depthDim);
     if (f.sp.id==='carp') sparkleAt(f.x, f.y-8, rnd()<.3?1:0, 45);
   }
 }
@@ -1037,10 +1083,20 @@ function drawDockAndAngler(){
 /* line, bobber, aim guide, power & tension meters */
 function drawLineAndBobber(tip){
   const b=G.bobber;
+  /* the drifting golden sweet-spot ring on the surface */
+  if (['aim','charging','flying','waiting'].includes(G.phase)){
+    const pulse=1+Math.sin(G.t*3.4)*.08;
+    ctx.strokeStyle='rgba(255,217,78,.9)'; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.ellipse(G.ring.x,WATER_Y+4,52*pulse,13*pulse,0,0,TAU); ctx.stroke();
+    ctx.strokeStyle='rgba(255,217,78,.4)'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.ellipse(G.ring.x,WATER_Y+4,34*pulse,8.5*pulse,0,0,TAU); ctx.stroke();
+    ctx.fillStyle='rgba(255,236,170,.95)'; ctx.font='italic 14px Georgia,serif'; ctx.textAlign='center';
+    ctx.fillText('sweet spot', G.ring.x, WATER_Y-16+Math.sin(G.t*2.2)*2.5);
+  }
   /* dotted aim guide while aiming / charging */
   if (G.phase==='aim' || G.phase==='charging'){
     const p = G.phase==='charging' ? G.power : .45;
-    const speed=330+p*640;
+    const speed=300+p*560;
     let x=tip.x, y=tip.y, vx=Math.cos(G.aimAngle)*speed, vy=Math.sin(G.aimAngle)*speed;
     ctx.fillStyle='rgba(255,240,210,.75)';
     for (let i=0;i<42;i++){
@@ -1064,7 +1120,7 @@ function drawLineAndBobber(tip){
   ctx.quadraticCurveTo((tip.x+endX)/2, Math.max(tip.y,endY)+sag, endX, endY);
   ctx.stroke();
 
-  if (b.state==='floating' || G.phase==='bite'){
+  if ((b.state==='floating' && G.phase!=='fight') || G.phase==='bite'){
     const plunge = G.phase==='bite' ? 13+Math.sin(G.t*26)*4 : Math.sin(G.t*2.6)*2.6;
     const by = WATER_Y-4+plunge;
     ctx.fillStyle='#e8452e';
@@ -1114,21 +1170,21 @@ function drawMeters(){
   }
   if (G.phase==='fight' && G.fight){
     const F=G.fight;
-    meter(W/2-230, H-64, 460, 19, F.tension,
+    meter(W/2-186, H-82, 460, 19, F.tension,
       [[0,'#5e8fe8'],[.18,'#7fe3c8'],[.62,'#ffd94e'],[.85,'#ff9a4e'],[1,'#ff3b2e']],
       F.tension>.92 ? '⚠ LINE ABOUT TO SNAP — LET GO!' :
       F.tension<.08 ? '⚠ TOO SLACK — REEL!' : 'LINE TENSION');
     /* safe-zone brackets */
     ctx.strokeStyle='rgba(255,255,255,.75)'; ctx.lineWidth=2;
     for (const fx of [.12,.88]){
-      const bx=W/2-230+460*fx;
-      ctx.beginPath(); ctx.moveTo(bx,H-70); ctx.lineTo(bx,H-39); ctx.stroke();
+      const bx=W/2-186+460*fx;
+      ctx.beginPath(); ctx.moveTo(bx,H-88); ctx.lineTo(bx,H-57); ctx.stroke();
     }
-    meter(W/2-230, H-30, 460, 11, F.stamina/F.maxStamina,
+    meter(W/2-186, H-36, 460, 11, F.stamina/F.maxStamina,
       [[0,'#ff6b5e'],[.5,'#ffb45e'],[1,'#8fe388']],
       `${F.fish.sp.name} · ${F.fish.lenCm.toFixed(0)} cm — stamina`);
     ctx.fillStyle='#e8cf9f'; ctx.font='italic 15px Georgia,serif'; ctx.textAlign='right';
-    ctx.fillText((F.dist/9).toFixed(0)+' m out', W/2+230, H-72);
+    ctx.fillText((F.dist/9).toFixed(0)+' m out', W/2+274, H-90);
   }
 }
 function drawForeground(){
@@ -1178,6 +1234,13 @@ function render(){
   ctx.save();
   if (G.shake>0) ctx.translate(rr(-G.shake,G.shake), rr(-G.shake,G.shake));
   drawSky(); drawMountains(); drawWater(); drawLakeFish();
+  /* a translucent blue-green wash over the fish sells "underwater" */
+  const wash=ctx.createLinearGradient(0,WATER_Y,0,H);
+  wash.addColorStop(0,'rgba(70,90,170,.10)');
+  wash.addColorStop(.5,'rgba(40,60,150,.20)');
+  wash.addColorStop(1,'rgba(16,26,90,.34)');
+  ctx.fillStyle=wash; ctx.fillRect(0,WATER_Y,W,H-WATER_Y);
+  ctx.fillStyle='rgba(255,230,200,.5)'; ctx.fillRect(0,WATER_Y,W,1.6);
   const tip=drawDockAndAngler();
   drawLineAndBobber(tip);
   drawForeground(); drawMeters();
@@ -1203,7 +1266,8 @@ function updateHud(){
 function updatePrompt(){
   const el=$('prompt');
   let html='', alert=false;
-  if (G.t < G.messageUntil) html=G.message;
+  if (G.phase==='bite'){ html='NOW! <b>Click / Space</b> to set the hook!'; alert=true; }
+  else if (G.t < G.messageUntil) html=G.message;
   else switch(G.phase){
     case 'aim':      html='Aim with the mouse · <b>hold click / Space</b> to charge your cast'; break;
     case 'charging': html='Release to cast — farther water, rarer fish'; break;
@@ -1288,6 +1352,7 @@ function showResults(){
 function startSession(){
   G.score=0; G.combo=1; G.comboTimer=0; G.creel=[]; G.seen={};
   G.clock=SESSION_SECONDS; G.dusk=0; G.castCount=0; G.perfectHooks=0; G.lostCount=0;
+  G.guideBonusPaid=false; G.sweetSpot=false; G.ring.x=760;
   G.bobber=null; G.fight=null; G.hooked=null; G.particles=[]; G.ripples=[]; G.floaters=[];
   stockLake();
   $('menuOverlay').classList.add('hidden');
@@ -1373,21 +1438,23 @@ $('btnSound').onclick=toggleSound;
    ===================================================================== */
 function stageShot(name){
   seedRng(20261213); stockLake();
+  G.t=14.6; G.best=6120; G.ring.x=812;
   G.phase='aim'; G.score=2840; G.combo=3; G.comboTimer=19;
   G.clock=112; G.dusk=.42; G.creel=[{sp:SPECIES[2],lenCm:41,weightKg:1.1,pts:390},
                                     {sp:SPECIES[3],lenCm:47,weightKg:1.9,pts:510}];
   G.seen={bluegill:2,perch:1,trout:1,bass:1};
   $('menuOverlay').classList.add('hidden');
   if (name==='cast'){
-    G.aimAngle=-.66; G.phase='charging'; G.power=.78;
-    G.mouse={x:900,y:210,down:true};
+    G.aimAngle=-.72; G.phase='charging'; G.power=.54;
+    G.mouse={x:760,y:150,down:true};
     say('',0);
   } else if (name==='fight'){
-    const f=spawnFish(SPECIES[4], 880); f.lenCm=74; f.scale=1.45; f.state='hooked';
-    f.y=WATER_Y+58; G.fish.push(f); G.hooked=f;
+    const f=spawnFish(SPECIES[4], 880); f.lenCm=74; f.scale=1.18; f.state='hooked';
+    f.y=WATER_Y-64; f.leapTilt=-.42; G.fish.push(f); G.hooked=f;
     G.bobber={x:880,y:WATER_Y,state:'floating',depth:.8};
-    G.fight={fish:f, dist:660, stamina:38, maxStamina:96, tension:.78,
-             redTime:0, slackTime:0, surgeAt:1e9, surging:.8, reelTick:0, perfect:true};
+    G.fight={fish:f, dist:660, stamina:38, maxStamina:96, tension:.68,
+             redTime:0, slackTime:0, surgeAt:1e9, surging:.8, reelTick:0, perfect:true,
+             leap:{age:.3,dur:.85,x0:880}};
     G.phase='fight'; G.mouse.down=true;
     splashAt(880,WATER_Y,30,1.4); splashAt(840,WATER_Y,16,1);
     say('It surges! Ease off… now reel, reel!', 99);
@@ -1414,13 +1481,14 @@ let lastTs=performance.now(), hudTick=0;
 function frame(ts){
   requestAnimationFrame(frame);
   let dt=Math.min(.05,(ts-lastTs)/1000); lastTs=ts;
-  if (!G.paused) update(dt);
+  if (SHOT){ /* staged poses hold still so screenshots are exact */ }
+  else if (!G.paused) update(dt);
   render();
   hudTick+=dt;
   if (hudTick>.2){ hudTick=0; if (G.phase!=='menu') updateHud(); }
 }
 if (SHOT) stageShot(SHOT);
-updateHud();
+updateHud(); updatePrompt();
 requestAnimationFrame(frame);
 </script>
 </body>
